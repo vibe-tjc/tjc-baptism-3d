@@ -7,6 +7,14 @@
 const sceneSteps = [
   {
     id: 'living-water',
+    teaching: {
+      hint: '地點？',
+      detail: '必須在自然流動的江、河、海、溪等活水中施行，而非靜止死水或人造池。',
+      accent: '#38bdf8',
+      anchor: [-0.9, 0.02, 0.55],
+      calloutOffset: [-40, -58],
+      camera: { position: [-2.3, 1.1, 2.9], target: [-1.2, -0.05, 0.35] },
+    },
     stepNumber: 1,
     shortTitle: '天然活水',
     title: '在流動的天然活水中施洗',
@@ -54,6 +62,14 @@ const sceneSteps = [
   },
   {
     id: 'jesus-name',
+    teaching: {
+      hint: '宣告？',
+      detail: '遵照使徒行傳的一貫榜樣，施洗者明確宣告「奉主耶穌的名」施洗，叫罪得赦。',
+      accent: '#f59e0b',
+      anchor: [0.14, 0.4, -0.07],
+      calloutOffset: [70, -50],
+      camera: { position: [1.2, 0.75, 1.9], target: [0.12, 0.32, -0.07] },
+    },
     stepNumber: 2,
     shortTitle: '奉主耶穌聖名',
     title: '奉主耶穌聖名施洗',
@@ -107,6 +123,14 @@ const sceneSteps = [
   },
   {
     id: 'face-down',
+    teaching: {
+      hint: '姿勢？',
+      detail: '受洗者跪在活水中、低頭面向下入水，效法主在十字架上低頭順服而死。',
+      accent: '#fbbf24',
+      anchor: [1.12, -0.38, 0.27],
+      calloutOffset: [96, 44],
+      camera: { position: [1.95, -0.05, 1.7], target: [1.05, -0.38, 0.26] },
+    },
     stepNumber: 3,
     shortTitle: '面向下・低下頭',
     title: '低下頭・面向下入水',
@@ -154,6 +178,14 @@ const sceneSteps = [
   },
   {
     id: 'full-immersion',
+    teaching: {
+      hint: '程度？',
+      detail: '整個身體連頭頂與背部都完全沒入水面以下，表明與主同死、同埋葬。',
+      accent: '#2dd4bf',
+      anchor: [0.74, -0.32, 0.2],
+      calloutOffset: [120, -92],
+      camera: { position: [1.0, 0.2, 2.5], target: [0.7, -0.36, 0.18] },
+    },
     stepNumber: 4,
     shortTitle: '全身入水',
     title: '全身完全浸入活水之中',
@@ -248,6 +280,14 @@ const sceneSteps = [
   },
   {
     id: 'spirit-baptizer',
+    teaching: {
+      hint: '誰在施洗？',
+      detail: '由已受水、靈二浸並蒙教會差派的工人施洗；聖靈在洗禮中運行作見證，使罪得赦。',
+      accent: '#eab308',
+      anchor: [0.3, 1.0, -0.05],
+      calloutOffset: [-110, -20],
+      camera: { position: [-0.8, 1.6, 3.2], target: [0.25, 0.7, -0.05] },
+    },
     stepNumber: 6,
     shortTitle: '聖靈同在',
     title: '聖靈同在',
@@ -288,6 +328,12 @@ const sceneSteps = [
     ],
   },
 ];
+
+// Presentation (teaching) mode: one frozen full-immersion moment that shows all five conditions at once.
+export const TEACHING_VIEW = {
+  animTime: 6.4,
+  camera: { position: [-0.35, 1.45, 5.1], target: [0.2, 0.1, 0.0] },
+};
 
 export const TEXTBOOK_URL = 'https://edu.tjc.org.tw/wp-content/edu_doc_box_file/docs/IOgpdCBN792e808153970732a0d0d0aaa4783dc6.pdf';
 export const BAPTISM_EFFECTS = [

@@ -23,6 +23,9 @@
       <!-- Projected 3D Interactive Hotspot Pins -->
       <div id="hotspot-layer" aria-hidden="false"></div>
 
+      <!-- Presentation (teaching) mode overlay, populated by teaching.js -->
+      <div id="teaching-layer" class="teaching-layer" hidden></div>
+
       <!-- Loading Overlay -->
       <div id="loading-overlay" class="loading-overlay">
         <div class="loading-card">
@@ -50,6 +53,10 @@
         </div>
 
         <div class="topbar-actions">
+          <div class="mode-switch" role="tablist" aria-label="顯示模式">
+            <button id="btn-mode-guided" type="button" role="tab" class="is-active" aria-selected="true">導覽模式</button>
+            <button id="btn-mode-teaching" type="button" role="tab" aria-selected="false" title="隱藏說明文字，供課堂教學逐項提問與揭曉">展示模式</button>
+          </div>
           <button id="btn-clarity" class="pill-btn" title="切換水下透視清晰度">
             <span class="btn-dot"></span>
             <span>水下透視</span>

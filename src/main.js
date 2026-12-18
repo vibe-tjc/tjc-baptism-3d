@@ -7,6 +7,7 @@ const effectsCard = `<section class="overview-card"><h3>洗禮的四項功效（
   <ul>${BAPTISM_EFFECTS.map(([label, refs]) => `<li><strong>${label}</strong>（${refs}）</li>`).join('')}</ul>
   <a href="${TEXTBOOK_URL}#page=2" target="_blank" rel="noopener noreferrer">查看教員本 FAQ 2</a></section>`;
 import { BaptismViewer } from './scene/BaptismViewer.js';
+import { createTeachingMode } from './teaching.js';
 
 let activeIndex = 0;
 let viewer = null;
@@ -42,6 +43,31 @@ const timelineTicks = document.getElementById('timeline-ticks');
 const overviewModal = document.getElementById('overview-modal');
 const modalBody = document.getElementById('modal-body');
 const btnCloseModal = document.getElementById('btn-close-modal');
+const btnModeGuided = document.getElementById('btn-mode-guided');
+const btnModeTeaching = document.getElementById('btn-mode-teaching');
+
+const teaching = createTeachingMode(document.getElementById('teaching-layer'), BAPTISM_STEPS);
+
+function setMode(mode, { instant = false } = {}) {
+  const isTeaching = mode === 'teaching';
+  document.body.classList.toggle('is-teaching', isTeaching);
+  btnModeGuided.classList.toggle('is-active', !isTeaching);
+  btnModeTeaching.classList.toggle('is-active', isTeaching);
+  btnModeGuided.setAttribute('aria-selected', String(!isTeaching));
+  btnModeTeaching.setAttribute('aria-selected', String(isTeaching));
+  const url = new URL(window.location.href);
+  if (isTeaching) url.searchParams.set('mode', 'teaching');
+  else url.searchParams.delete('mode');
+  history.replaceState(null, '', url);
+
+  if (isTeaching) {
+    syncPlayIcon(false);
+    teaching.enter(viewer, { instant });
+  } else if (teaching.active) {
+    teaching.exit();
+    selectStepByIndex(activeIndex);
+  }
+}
 
 function highlightVerseText(text, highlights = []) {
   let html = text;
@@ -258,6 +284,7 @@ if (initialStepParam) {
   const foundIdx = BAPTISM_STEPS.findIndex((s) => s.id === initialStepParam);
   if (foundIdx !== -1) activeIndex = foundIdx;
 }
+const startInTeaching = urlParams.get('mode') === 'teaching';
 
 // Initialize UI & 3D Viewer
 renderStepRail();
@@ -279,7 +306,9 @@ viewer = new BaptismViewer(canvasContainer, hotspotLayer, BAPTISM_STEPS, {
     viewer.camera.position.set(...cam.position);
     viewer.controls.target.set(...cam.target);
     viewer.controls.update();
+    if (startInTeaching) setMode('teaching', { instant: true });
   },
+  onFrame: () => teaching.update(),
   onError: () => {
     loadingProgress.textContent = '3D 模型載入失敗，請重新整理頁面。';
   },
@@ -314,11 +343,14 @@ viewer = new BaptismViewer(canvasContainer, hotspotLayer, BAPTISM_STEPS, {
   console.warn('3D viewer unavailable:', error);
   loadingProgress.textContent = '此瀏覽器無法開啟 WebGL；仍可閱讀教材。';
   loadingOverlay.style.pointerEvents = 'none';
-  for (const control of [btnClarity, btnFlow, btnWireframe, btnResetCam, btnPlay, timelineSlider]) control.disabled = true;
+  for (const control of [btnClarity, btnFlow, btnWireframe, btnResetCam, btnPlay, timelineSlider, btnModeTeaching]) control.disabled = true;
   doctrinePanelEl.classList.add('is-expanded');
 }
 
 // Toolbar & Controls events
+btnModeGuided.addEventListener('click', () => setMode('guided'));
+btnModeTeaching.addEventListener('click', () => setMode('teaching'));
+
 btnClarity.addEventListener('click', () => {
   const next = !btnClarity.classList.contains('is-active');
   btnClarity.classList.toggle('is-active', next);
@@ -395,6 +427,10 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (!overviewModal.hidden) return;
+  if (teaching.active) {
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && teaching.handleKey(e)) e.preventDefault();
+    return;
+  }
   if (e.key === 'ArrowRight') {
     if (activeIndex < BAPTISM_STEPS.length - 1) selectStepByIndex(activeIndex + 1);
   } else if (e.key === 'ArrowLeft') {

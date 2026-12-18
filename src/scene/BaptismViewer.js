@@ -394,9 +394,7 @@ export class BaptismViewer {
   }
 
   resetStepCamera(step) {
-    this.camTargetPos.set(...step.camera.position);
-    this.camTargetLook.set(...step.camera.target);
-    this.cameraLerpActive = true;
+    this.flyTo(step.camera);
   }
 
   setAnimTimeImmediate(t) {
@@ -448,6 +446,22 @@ export class BaptismViewer {
     if (!this.depthGuideGroup) return;
     const isSubmergedPhase = this.currentAnimTime >= 4.8 && this.currentAnimTime <= 7.0;
     this.depthGuideGroup.visible = this.showDepthGuide || (this.isPlaying && isSubmergedPhase);
+  }
+
+  /** Screen position (CSS px) of a world point, or null when it is behind the camera. */
+  projectToScreen([x, y, z]) {
+    const p = new THREE.Vector3(x, y, z).project(this.camera);
+    if (p.z > 1.0) return null;
+    return {
+      x: (p.x * 0.5 + 0.5) * this.container.clientWidth,
+      y: (-p.y * 0.5 + 0.5) * this.container.clientHeight,
+    };
+  }
+
+  flyTo(camera) {
+    this.camTargetPos.set(...camera.position);
+    this.camTargetLook.set(...camera.target);
+    this.cameraLerpActive = true;
   }
 
   _updateHotspotPositions() {
@@ -587,6 +601,7 @@ export class BaptismViewer {
 
     // 6. Project 3D hotspots & render
     this._updateHotspotPositions();
+    if (this.callbacks.onFrame) this.callbacks.onFrame();
     this.renderer.render(this.scene, this.camera);
   }
 }
