@@ -311,7 +311,7 @@ export class BaptismViewer {
   _loadBlenderModel() {
     const loader = new GLTFLoader();
     loader.load(
-      './models/baptism_scene.glb?v=pose-sequence-2',
+      './models/baptism_scene.glb?v=figures-3',
       (gltf) => {
         this.modelRoot = gltf.scene;
         this.waterMat = createLivingWaterMaterial();

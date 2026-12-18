@@ -101,39 +101,95 @@ def create_empty(name, parent=None, location=(0, 0, 0), rotation=(0, 0, 0)):
     return obj
 
 
-def make_lathe_mesh(name, profile_rz, segments=20, mat=None, parent=None, location=(0, 0, 0), rotation=(0, 0, 0), scale_xy=(1.0, 1.0)):
-    """Create a smooth organic surface of revolution from (radius, z) pairs."""
+def resample_profile(profile_rz, per_span):
+    """Catmull-Rom resample of a lathe profile so silhouettes curve instead of kinking."""
+    n = len(profile_rz)
+    out = []
+    for i in range(n - 1):
+        p0, p1 = profile_rz[max(i - 1, 0)], profile_rz[i]
+        p2, p3 = profile_rz[i + 1], profile_rz[min(i + 2, n - 1)]
+        for k in range(per_span):
+            t = k / per_span
+            pt = tuple(
+                0.5 * (2 * p1[j] + (p2[j] - p0[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t * t
+                       + (3 * p1[j] - p0[j] - 3 * p2[j] + p3[j]) * t ** 3)
+                for j in range(2)
+            )
+            if k > 0 or i > 0:
+                # Only the original end points may collapse to a pole.
+                pt = (max(pt[0], 0.002), pt[1])
+            out.append(pt)
+    out.append(profile_rz[-1])
+    return out
+
+
+def make_lathe_mesh(name, profile_rz, segments=20, mat=None, parent=None, location=(0, 0, 0), rotation=(0, 0, 0),
+                    scale_xy=(1.0, 1.0), smooth=1, radial=None, uv_tile=0.06):
+    """Create a smooth organic surface of revolution from (radius, z) pairs.
+
+    smooth: Catmull-Rom subdivisions per profile span.
+    radial: optional f(angle, z) -> radius multiplier (cloth folds, jaw shape).
+    uv_tile: UVs are in units of this many meters so fabric textures keep one density.
+    """
+    if smooth > 1:
+        profile_rz = resample_profile(profile_rz, smooth)
     bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.new("UVMap")
     rings = []
-    for r, z in profile_rz:
+    vs = []
+    arc = 0.0
+    for idx, (r, z) in enumerate(profile_rz):
+        if idx > 0:
+            pr, pz = profile_rz[idx - 1]
+            arc += math.hypot(r - pr, z - pz)
+        vs.append(arc / uv_tile)
         if r <= 1e-4:
-            v = bm.verts.new((0.0, 0.0, z))
-            rings.append([v])
+            rings.append([bm.verts.new((0.0, 0.0, z))])
         else:
             ring = []
             for i in range(segments):
                 ang = 2.0 * math.pi * i / segments
-                x = math.cos(ang) * r * scale_xy[0]
-                y = math.sin(ang) * r * scale_xy[1]
-                ring.append(bm.verts.new((x, y, z)))
+                rr = r * (radial(ang, z) if radial else 1.0)
+                ring.append(bm.verts.new((math.cos(ang) * rr * scale_xy[0], math.sin(ang) * rr * scale_xy[1], z)))
             rings.append(ring)
 
-    for idx in range(len(rings) - 1):
-        r0 = rings[idx]
-        r1 = rings[idx + 1]
-        if len(r0) == 1 and len(r1) > 1:
-            c = r0[0]
-            for i in range(segments):
-                bm.faces.new((c, r1[(i + 1) % segments], r1[i]))
-        elif len(r0) > 1 and len(r1) == 1:
-            c = r1[0]
-            for i in range(segments):
-                bm.faces.new((r0[i], r0[(i + 1) % segments], c))
-        elif len(r0) > 1 and len(r1) > 1:
-            for i in range(segments):
-                ni = (i + 1) % segments
-                bm.faces.new((r0[i], r0[ni], r1[ni], r1[i]))
+    max_r = max(r for r, _ in profile_rz)
+    u_scale = 2.0 * math.pi * max_r / uv_tile
 
+    def face(verts, uvs):
+        f = bm.faces.new(verts)
+        for loop, uv in zip(f.loops, uvs):
+            loop[uv_layer].uv = uv
+        return f
+
+    for idx in range(len(rings) - 1):
+        r0, r1 = rings[idx], rings[idx + 1]
+        v0, v1 = vs[idx], vs[idx + 1]
+        for i in range(segments):
+            ni = (i + 1) % segments
+            u0, u1 = i / segments * u_scale, (i + 1) / segments * u_scale
+            if len(r0) == 1 and len(r1) > 1:
+                face((r0[0], r1[ni], r1[i]), ((0.5 * (u0 + u1), v0), (u1, v1), (u0, v1)))
+            elif len(r0) > 1 and len(r1) == 1:
+                face((r0[i], r0[ni], r1[0]), ((u0, v0), (u1, v0), (0.5 * (u0 + u1), v1)))
+            elif len(r0) > 1 and len(r1) > 1:
+                face((r0[i], r0[ni], r1[ni], r1[i]), ((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return create_mesh_obj(name, bm, mat=mat, parent=parent, location=location, rotation=rotation)
+
+
+def make_blob(name, radii, mat, parent=None, location=(0, 0, 0), rotation=(0, 0, 0), subdivisions=3, shape=None):
+    """Smooth ellipsoid; shape(v) may further deform each unit-sphere vertex in place."""
+    bm = bmesh.new()
+    bm.loops.layers.uv.new("UVMap")
+    bmesh.ops.create_icosphere(bm, subdivisions=subdivisions, radius=1.0, calc_uvs=True)
+    for v in bm.verts:
+        if shape:
+            shape(v.co)
+        v.co.x *= radii[0]
+        v.co.y *= radii[1]
+        v.co.z *= radii[2]
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return create_mesh_obj(name, bm, mat=mat, parent=parent, location=location, rotation=rotation)
 
@@ -435,9 +491,147 @@ def build_river_diorama(mats):
     return env_root
 
 
-def build_stylized_figure(prefix, mats, robe_mat, sash_mat, hair_mat, skin_mat, height_scale=1.0):
+def cloth_folds(count, depth, z_full, z_none, phase=0.0):
+    """Radial multiplier for vertical drape folds, full strength at z_full fading out by z_none.
+    count must be even so both harmonics wrap seamlessly around the lathe."""
+    def f(ang, z):
+        t = min(1.0, max(0.0, (z - z_none) / (z_full - z_none)))
+        wave = 0.6 * math.sin(ang * count + phase) + 0.4 * math.sin(ang * (count // 2 + 1) + 1.3 + phase)
+        return 1.0 + depth * t * wave
+    return f
+
+
+def make_weave_normal_image(size=128, threads=16, seed=5):
+    """Procedural plain-weave linen normal map (tileable), packed into the .blend and GLB."""
+    rng = random.Random(seed)
+    period = size / threads
+    jitter = [[rng.uniform(-0.12, 0.12) for _ in range(threads)] for _ in range(threads)]
+
+    def height(x, y):
+        cx, cy = x / period, y / period
+        ix, iy = int(cx) % threads, int(cy) % threads
+        fx, fy = cx - int(cx), cy - int(cy)
+        if (ix + iy) % 2 == 0:  # warp thread on top
+            hgt = math.sin(math.pi * fx) ** 0.6 * (0.55 + 0.45 * math.sin(math.pi * fy))
+        else:  # weft thread on top
+            hgt = math.sin(math.pi * fy) ** 0.6 * (0.55 + 0.45 * math.sin(math.pi * fx))
+        return hgt + jitter[iy][ix]
+
+    hmap = [[height(x, y) for x in range(size)] for y in range(size)]
+    pixels = []
+    k = 2.2
+    for y in range(size):
+        for x in range(size):
+            dx = hmap[y][(x + 1) % size] - hmap[y][(x - 1) % size]
+            dy = hmap[(y + 1) % size][x] - hmap[(y - 1) % size][x]
+            n = Vector((-dx * k, -dy * k, 1.0)).normalized()
+            pixels.extend((n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5, 1.0))
+    img = bpy.data.images.new("LinenWeaveNormal", size, size, alpha=False)
+    img.colorspace_settings.name = "Non-Color"
+    img.pixels = pixels
+    img.pack()
+    return img
+
+
+def add_fabric_detail(mat, weave_img, strength=0.3, sheen=0.6):
+    """Linen weave normal map + cloth sheen (exported as glTF normalTexture + KHR_materials_sheen)."""
+    nt = mat.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = weave_img
+    nmap = nt.nodes.new("ShaderNodeNormalMap")
+    nmap.inputs["Strength"].default_value = strength
+    nt.links.new(tex.outputs["Color"], nmap.inputs["Color"])
+    nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+    if "Sheen Weight" in bsdf.inputs:
+        bsdf.inputs["Sheen Weight"].default_value = sheen
+        bsdf.inputs["Sheen Roughness"].default_value = 0.6
+
+
+def build_hair(prefix, head, hair_mat, s, style):
+    """Hair shell that follows the skull with a natural hairline and soft clumps."""
+    if style == "young":
+        front_line, volume, fringe = 0.20, 1.035, 0.06
+    else:  # mature: slightly receding, closer cropped
+        front_line, volume, fringe = 0.36, 1.0, 0.0
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.new("UVMap")
+    bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0, calc_uvs=True)
+    drop = []
+    for v in bm.verts:
+        c = v.co
+        front = max(0.0, c.x)
+        back = max(0.0, -c.x)
+        threshold = 0.04 + front_line * front ** 1.5 - 0.62 * back ** 1.2
+        # A soft fringe dips onto the forehead near the center line.
+        threshold -= fringe * max(0.0, 1.0 - abs(c.y) * 2.5) * front
+        if c.z < threshold:
+            drop.append(v)
+            continue
+        az = math.atan2(c.y, c.x)
+        clump = 1.0 + 0.035 * math.sin(az * 9.0 + c.z * 5.0) * (0.4 + 0.6 * max(0.0, c.z))
+        c *= volume * clump
+    bmesh.ops.delete(bm, geom=drop, context="VERTS")
+    for v in bm.verts:
+        v.co.x *= 0.134 * s
+        v.co.y *= 0.108 * s
+        v.co.z *= 0.152 * s
+    bmesh.ops.solidify(bm, geom=bm.faces[:], thickness=0.007 * s)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return create_mesh_obj(f"{prefix}_Hair", bm, mat=hair_mat, parent=head, location=(-0.004 * s, 0.0, 0.155 * s))
+
+
+def build_face(prefix, head, mats, hair_mat, skin_mat, s):
+    """Eyes, brows, nose, mouth and ears on the +X face so expression and facing read clearly."""
+    for side, sy in (("L", 1.0), ("R", -1.0)):
+        make_blob(f"{prefix}_Eye_{side}", (0.010 * s, 0.015 * s, 0.011 * s), mats["eye"], parent=head,
+                  location=(0.103 * s, sy * 0.036 * s, 0.136 * s), subdivisions=2)
+        make_blob(f"{prefix}_Brow_{side}", (0.008 * s, 0.026 * s, 0.0055 * s), hair_mat, parent=head,
+                  location=(0.107 * s, sy * 0.039 * s, 0.164 * s), rotation=(sy * 0.16, 0.0, sy * -0.12), subdivisions=2)
+
+        def ear_shape(c):
+            c.x *= 1.0 - 0.25 * max(0.0, c.z)  # narrower top lobe
+
+        make_blob(f"{prefix}_Ear_{side}", (0.021 * s, 0.011 * s, 0.033 * s), skin_mat, parent=head,
+                  location=(-0.006 * s, sy * 0.094 * s, 0.128 * s), rotation=(0.0, -0.18, 0.0), shape=ear_shape)
+
+    def nose_shape(c):
+        c.x += 0.35 * max(0.0, -c.z)  # tip projects forward at the bottom
+        c.y *= 0.75 + 0.35 * max(0.0, -c.z)  # wider nostril base
+
+    make_blob(f"{prefix}_Nose", (0.020 * s, 0.016 * s, 0.030 * s), skin_mat, parent=head,
+              location=(0.110 * s, 0.0, 0.112 * s), shape=nose_shape)
+    make_blob(f"{prefix}_Mouth", (0.007 * s, 0.021 * s, 0.0045 * s), mats["lip"], parent=head,
+              location=(0.100 * s, 0.0, 0.068 * s), subdivisions=2)
+
+
+def build_hand(prefix, side, elbow, skin_mat, s):
+    """Relaxed hand: palm, gently curled fingers and an opposable thumb pointing forward (+X)."""
+    inward = -1.0 if side == "L" else 1.0
+    hand = create_empty(f"{prefix}_HandPivot_{side}", parent=elbow, location=(0.0, 0.0, -0.250 * s))
+
+    def palm_shape(c):
+        c.y *= 1.0 - 0.3 * max(0.0, c.z)  # slimmer toward the wrist
+
+    make_blob(f"{prefix}_Hand_{side}", (0.040 * s, 0.018 * s, 0.048 * s), skin_mat, parent=hand,
+              location=(0.0, 0.0, -0.048 * s), shape=palm_shape)
+
+    def finger_shape(c):
+        tip = max(0.0, -c.z)
+        c.y *= 1.0 + 0.22 * tip * math.sin(c.x * math.pi * 4.0)  # four finger ridges toward the tips
+        c.z *= 1.0 + 0.10 * math.cos(c.x * math.pi * 0.9)  # middle fingers longest
+
+    # Rotating about X curls the fingers toward the palm, which faces the body (inward).
+    make_blob(f"{prefix}_Fingers_{side}", (0.036 * s, 0.015 * s, 0.040 * s), skin_mat, parent=hand,
+              location=(0.004 * s, inward * 0.004 * s, -0.106 * s), rotation=(inward * 0.22, 0.0, 0.0), shape=finger_shape)
+    make_blob(f"{prefix}_Thumb_{side}", (0.012 * s, 0.012 * s, 0.032 * s), skin_mat, parent=hand,
+              location=(0.032 * s, inward * 0.008 * s, -0.050 * s), rotation=(inward * 0.25, -0.55, 0.0), subdivisions=2)
+    return hand
+
+
+def build_stylized_figure(prefix, mats, robe_mat, sash_mat, hair_mat, skin_mat, height_scale=1.0, hair_style="young"):
     """
-    Build a graceful, articulated stylized human figure in a white baptismal robe.
+    Build an articulated stylized human figure in a white baptismal robe.
     Local orientation: figure faces +X, stands upright along +Z, root at feet level (Z=0).
     Returns dict of named pivot empties for clean keyframe animation.
     """
@@ -447,198 +641,199 @@ def build_stylized_figure(prefix, mats, robe_mat, sash_mat, hair_mat, skin_mat, 
     # Pelvis / waist pivot at Z = 0.96 * s
     pelvis = create_empty(f"{prefix}_Pelvis", parent=root, location=(0.0, 0.0, 0.96 * s))
 
-    # Lower robe skirt (parented to pelvis, smoothly flares down toward riverbed)
+    # Lower robe skirt with vertical drape folds deepening toward the hem
     lower_robe = make_lathe_mesh(
         f"{prefix}_LowerRobe",
         [
-            (0.28 * s, -0.84 * s),
-            (0.26 * s, -0.58 * s),
-            (0.21 * s, -0.25 * s),
-            (0.175 * s, 0.02 * s),
-            (0.14 * s, 0.08 * s),
+            (0.300 * s, -0.86 * s),
+            (0.288 * s, -0.80 * s),
+            (0.258 * s, -0.55 * s),
+            (0.216 * s, -0.27 * s),
+            (0.186 * s, -0.04 * s),
+            (0.172 * s, 0.06 * s),
+            (0.150 * s, 0.12 * s),
         ],
-        segments=24,
+        segments=40,
+        smooth=3,
         mat=robe_mat,
         parent=pelvis,
         scale_xy=(0.95, 1.12),
+        radial=cloth_folds(10, 0.055, -0.86 * s, -0.02 * s),
     )
 
-    # Subtle knees / lower legs inside robe for silhouette when kneeling
+    # Legs: robe-covered thighs, bare shins and feet (visible when kneeling)
     legs = {}
     for side, sy in (("L", 0.095 * s), ("R", -0.095 * s)):
         thigh = create_empty(f"{prefix}_Thigh_{side}", parent=pelvis, location=(0.0, sy, -0.04 * s))
         make_lathe_mesh(
             f"{prefix}_ThighMesh_{side}",
-            [(0.055 * s, -0.42 * s), (0.072 * s, -0.20 * s), (0.082 * s, 0.0), (0.0, 0.04 * s)],
-            segments=12,
+            [(0.0, -0.45 * s), (0.060 * s, -0.42 * s), (0.074 * s, -0.20 * s), (0.084 * s, 0.0), (0.0, 0.05 * s)],
+            segments=20,
+            smooth=3,
             mat=robe_mat,
             parent=thigh,
         )
         shin = create_empty(f"{prefix}_Shin_{side}", parent=thigh, location=(0.0, 0.0, -0.42 * s))
         make_lathe_mesh(
             f"{prefix}_ShinMesh_{side}",
-            [(0.045 * s, -0.44 * s), (0.058 * s, -0.20 * s), (0.062 * s, 0.0), (0.0, 0.03 * s)],
-            segments=12,
+            [(0.0, -0.45 * s), (0.036 * s, -0.43 * s), (0.044 * s, -0.30 * s), (0.056 * s, -0.12 * s), (0.058 * s, 0.0), (0.0, 0.04 * s)],
+            segments=18,
+            smooth=3,
             mat=skin_mat,
             parent=shin,
         )
+
+        def foot_shape(c):
+            if c.z < 0:
+                c.z *= 0.45  # flat sole
+            c.y *= 0.85 + 0.25 * max(0.0, c.x)  # wider at the toes
+
+        make_blob(f"{prefix}_Foot_{side}", (0.078 * s, 0.040 * s, 0.032 * s), skin_mat, parent=shin,
+                  location=(0.045 * s, 0.0, -0.45 * s), shape=foot_shape)
         legs[f"thigh_{side}"] = thigh
         legs[f"shin_{side}"] = shin
 
-    # Waist sash band
+    # Waist sash with a tied knot and two hanging tails
     make_lathe_mesh(
         f"{prefix}_Sash",
-        [
-            (0.182 * s, -0.03 * s),
-            (0.186 * s, 0.02 * s),
-            (0.182 * s, 0.07 * s),
-        ],
-        segments=24,
+        [(0.186 * s, -0.035 * s), (0.195 * s, 0.0), (0.195 * s, 0.04 * s), (0.186 * s, 0.075 * s)],
+        segments=40,
+        smooth=2,
         mat=sash_mat,
         parent=pelvis,
         scale_xy=(0.95, 1.12),
     )
+    make_blob(f"{prefix}_SashKnot", (0.026 * s, 0.036 * s, 0.030 * s), sash_mat, parent=pelvis,
+              location=(0.180 * s, 0.035 * s, 0.020 * s))
+    for ti, (ty, tilt) in enumerate(((0.028, 0.10), (0.058, -0.06))):
+        make_blob(f"{prefix}_SashTail_{ti}", (0.010 * s, 0.026 * s, 0.115 * s), sash_mat, parent=pelvis,
+                  location=(0.186 * s, ty * s, -0.090 * s), rotation=(tilt, 0.12, 0.0), subdivisions=2)
 
-    # Upper torso pivot (from waist Z=0.05 up to shoulders Z=0.46)
+    # Upper torso pivot (from waist up to shoulders); extends below the sash so bending never opens a gap
     torso = create_empty(f"{prefix}_Torso", parent=pelvis, location=(0.0, 0.0, 0.05 * s))
     make_lathe_mesh(
         f"{prefix}_TorsoMesh",
         [
-            (0.0, -0.04 * s),
-            (0.172 * s, 0.0),
-            (0.185 * s, 0.16 * s),
-            (0.205 * s, 0.34 * s),
-            (0.195 * s, 0.44 * s),
-            (0.095 * s, 0.49 * s),
-            (0.0, 0.50 * s),
+            (0.0, -0.15 * s),
+            (0.150 * s, -0.13 * s),
+            (0.172 * s, -0.02 * s),
+            (0.180 * s, 0.12 * s),
+            (0.198 * s, 0.28 * s),
+            (0.200 * s, 0.36 * s),
+            (0.172 * s, 0.43 * s),
+            (0.110 * s, 0.475 * s),
+            (0.060 * s, 0.49 * s),
+            (0.0, 0.495 * s),
         ],
-        segments=24,
+        segments=36,
+        smooth=3,
         mat=robe_mat,
         parent=torso,
-        scale_xy=(0.86, 1.18),
+        scale_xy=(0.80, 1.20),
+        radial=cloth_folds(16, 0.022, -0.06 * s, 0.22 * s, phase=0.7),
     )
 
-    # Collar detail
+    # Rounded collar band
     make_lathe_mesh(
         f"{prefix}_Collar",
-        [(0.098 * s, 0.45 * s), (0.088 * s, 0.495 * s), (0.075 * s, 0.50 * s)],
-        segments=18,
+        [(0.076 * s, 0.452 * s), (0.074 * s, 0.50 * s), (0.064 * s, 0.515 * s)],
+        segments=28,
+        smooth=2,
         mat=sash_mat,
         parent=torso,
-        scale_xy=(0.95, 1.05),
+        scale_xy=(1.0, 1.05),
     )
 
     # Neck & Head pivot
     neck = create_empty(f"{prefix}_Neck", parent=torso, location=(0.01 * s, 0.0, 0.48 * s))
     make_lathe_mesh(
         f"{prefix}_NeckMesh",
-        [(0.058 * s, -0.02 * s), (0.054 * s, 0.05 * s), (0.058 * s, 0.10 * s)],
-        segments=14,
+        [(0.052 * s, -0.03 * s), (0.049 * s, 0.04 * s), (0.053 * s, 0.09 * s)],
+        segments=20,
+        smooth=2,
         mat=skin_mat,
         parent=neck,
     )
 
-    head = create_empty(f"{prefix}_Head", parent=neck, location=(0.01 * s, 0.0, 0.09 * s))
-    # Smooth sculpted head oval
+    head = create_empty(f"{prefix}_Head", parent=neck, location=(0.01 * s, 0.0, 0.065 * s))
+
+    def skull(ang, z):
+        jaw = min(1.0, max(0.0, (0.10 * s - z) / (0.08 * s)))
+        side = math.sin(ang) ** 2
+        back = max(0.0, -math.cos(ang))
+        crown = math.exp(-((z - 0.18 * s) / (0.06 * s)) ** 2)
+        return 1.0 - 0.13 * jaw * side + 0.05 * back * crown
+
     make_lathe_mesh(
         f"{prefix}_HeadMesh",
         [
-            (0.0, 0.0),
-            (0.078 * s, 0.03 * s),
-            (0.105 * s, 0.09 * s),
-            (0.112 * s, 0.16 * s),
-            (0.098 * s, 0.23 * s),
-            (0.058 * s, 0.275 * s),
+            (0.0, -0.005 * s),
+            (0.045 * s, 0.0),
+            (0.075 * s, 0.025 * s),
+            (0.092 * s, 0.06 * s),
+            (0.103 * s, 0.11 * s),
+            (0.108 * s, 0.16 * s),
+            (0.102 * s, 0.21 * s),
+            (0.082 * s, 0.255 * s),
+            (0.045 * s, 0.282 * s),
             (0.0, 0.29 * s),
         ],
-        segments=22,
+        segments=36,
+        smooth=3,
         mat=skin_mat,
         parent=head,
-        scale_xy=(1.08, 0.94),
+        scale_xy=(1.10, 0.92),
+        radial=skull,
     )
-
-    # Subtle sculpted nose indicator on +X side so face direction (face-down!) is unmistakably legible
-    bm_nose = bmesh.new()
-    bmesh.ops.create_icosphere(bm_nose, subdivisions=2, radius=1.0)
-    for v in bm_nose.verts:
-        v.co.x *= 0.026 * s
-        v.co.y *= 0.018 * s
-        v.co.z *= 0.032 * s
-    bmesh.ops.recalc_face_normals(bm_nose, faces=bm_nose.faces)
-    create_mesh_obj(
-        f"{prefix}_Nose",
-        bm_nose,
-        mat=skin_mat,
-        parent=head,
-        location=(0.116 * s, 0.0, 0.125 * s),
-    )
-
-    # Sculpted hair cap on top/back (-X) of head to make face orientation even clearer
-    bm_hair = bmesh.new()
-    bmesh.ops.create_icosphere(bm_hair, subdivisions=3, radius=1.0)
-    for v in bm_hair.verts:
-        # Leave forehead & face (+X, lower Z) open smoothly
-        if v.co.x > 0.25 and v.co.z < 0.36:
-            v.co.x *= 0.62
-        v.co.x *= 0.118 * s
-        v.co.y *= 0.106 * s
-        v.co.z *= 0.138 * s
-    bmesh.ops.recalc_face_normals(bm_hair, faces=bm_hair.faces)
-    create_mesh_obj(
-        f"{prefix}_Hair",
-        bm_hair,
-        mat=hair_mat,
-        parent=head,
-        location=(-0.014 * s, 0.0, 0.168 * s),
-    )
+    build_face(prefix, head, mats, hair_mat, skin_mat, s)
+    build_hair(prefix, head, hair_mat, s, hair_style)
 
     # Arms (Left = +Y, Right = -Y because figure faces +X!)
     arms = {}
     for side, sy in (("L", 0.225 * s), ("R", -0.225 * s)):
         shoulder = create_empty(f"{prefix}_Shoulder_{side}", parent=torso, location=(0.0, sy, 0.42 * s))
-        # Upper arm sleeve
+        make_blob(f"{prefix}_ShoulderCap_{side}", (0.066 * s, 0.064 * s, 0.064 * s), robe_mat, parent=shoulder,
+                  location=(0.0, 0.0, -0.005 * s))
         make_lathe_mesh(
             f"{prefix}_UpperArm_{side}",
             [
                 (0.0, 0.05 * s),
                 (0.068 * s, 0.01 * s),
-                (0.072 * s, -0.14 * s),
-                (0.062 * s, -0.28 * s),
-                (0.0, -0.30 * s),
+                (0.072 * s, -0.10 * s),
+                (0.066 * s, -0.22 * s),
+                (0.062 * s, -0.29 * s),
+                (0.0, -0.31 * s),
             ],
-            segments=14,
+            segments=24,
+            smooth=3,
             mat=robe_mat,
             parent=shoulder,
         )
         elbow = create_empty(f"{prefix}_Elbow_{side}", parent=shoulder, location=(0.0, 0.0, -0.27 * s))
-        # Forearm sleeve + wrist + rounded stylized hand
+        # Forearm sleeve opens into a loose cuff that shows the wrist
         make_lathe_mesh(
             f"{prefix}_Forearm_{side}",
             [
-                (0.0, 0.03 * s),
-                (0.058 * s, 0.0),
-                (0.050 * s, -0.14 * s),
-                (0.040 * s, -0.24 * s),
-                (0.0, -0.25 * s),
+                (0.0, 0.05 * s),
+                (0.060 * s, 0.01 * s),
+                (0.056 * s, -0.10 * s),
+                (0.058 * s, -0.18 * s),
+                (0.060 * s, -0.215 * s),
             ],
-            segments=12,
+            segments=24,
+            smooth=3,
             mat=robe_mat,
             parent=elbow,
         )
-        bm_hand = bmesh.new()
-        bmesh.ops.create_icosphere(bm_hand, subdivisions=2, radius=1.0)
-        for v in bm_hand.verts:
-            v.co.x *= 0.044 * s
-            v.co.y *= 0.026 * s
-            v.co.z *= 0.056 * s
-        bmesh.ops.recalc_face_normals(bm_hand, faces=bm_hand.faces)
-        create_mesh_obj(
-            f"{prefix}_Hand_{side}",
-            bm_hand,
+        make_lathe_mesh(
+            f"{prefix}_Wrist_{side}",
+            [(0.046 * s, -0.16 * s), (0.036 * s, -0.215 * s), (0.030 * s, -0.255 * s)],
+            segments=16,
+            smooth=2,
             mat=skin_mat,
             parent=elbow,
-            location=(0.0, 0.0, -0.275 * s),
         )
+        build_hand(prefix, side, elbow, skin_mat, s)
         arms[f"shoulder_{side}"] = shoulder
         arms[f"elbow_{side}"] = elbow
 
@@ -883,12 +1078,20 @@ def main():
         "sash_candidate": make_material("SashCandidate", (0.83, 0.78, 0.68), roughness=0.68),
         "robe_baptizer": make_material("RobeBaptizer", (0.93, 0.94, 0.95), roughness=0.70),
         "sash_baptizer": make_material("SashBaptizer", (0.74, 0.65, 0.47), roughness=0.62),
-        "skin_cand": make_material("SkinCandidate", (0.86, 0.69, 0.57), roughness=0.62),
-        "skin_bap": make_material("SkinBaptizer", (0.82, 0.65, 0.53), roughness=0.62),
-        "hair_cand": make_material("HairCandidate", (0.15, 0.12, 0.10), roughness=0.72),
-        "hair_bap": make_material("HairBaptizer", (0.20, 0.17, 0.15), roughness=0.74),
+        "skin_cand": make_material("SkinCandidate", (0.86, 0.69, 0.57), roughness=0.55),
+        "skin_bap": make_material("SkinBaptizer", (0.80, 0.63, 0.51), roughness=0.55),
+        "hair_cand": make_material("HairCandidate", (0.09, 0.07, 0.06), roughness=0.55),
+        "hair_bap": make_material("HairBaptizer", (0.36, 0.34, 0.33), roughness=0.6),
+        "eye": make_material("Eye", (0.04, 0.03, 0.03), roughness=0.2),
+        "lip": make_material("Lip", (0.66, 0.42, 0.38), roughness=0.5),
         "dove": make_material("SymbolicDove", (0.99, 0.98, 0.95), roughness=0.35, emission=(0.98, 0.93, 0.78), emission_strength=0.45),
     }
+
+    weave = make_weave_normal_image()
+    for key in ("robe_candidate", "robe_baptizer"):
+        add_fabric_detail(mats[key], weave)
+    for key in ("sash_candidate", "sash_baptizer"):
+        add_fabric_detail(mats[key], weave, strength=0.45, sheen=0.3)
 
     build_river_diorama(mats)
 
@@ -909,6 +1112,7 @@ def main():
         hair_mat=mats["hair_bap"],
         skin_mat=mats["skin_bap"],
         height_scale=1.04,
+        hair_style="mature",
     )
     dove = build_symbolic_dove(mats)
 
