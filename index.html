@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>真耶穌教會・聖經洗禮方式 3D 互動導覽</title>
+    <meta
+      name="description"
+      content="以 Blender 3D 建模與 Three.js 互動式場景，呈現真耶穌教會合乎聖經的洗禮方式：天然活水、奉主耶穌聖名、面向下低下頭、全身入水與從水裡上來，並搭配完整和合本聖經經節佐證。"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Fullscreen 3D Canvas Host -->
+      <div id="canvas-container" aria-label="真耶穌教會洗禮方式 3D 互動場景"></div>
+
+      <!-- Projected 3D Interactive Hotspot Pins -->
+      <div id="hotspot-layer" aria-hidden="false"></div>
+
+      <!-- Loading Overlay -->
+      <div id="loading-overlay" class="loading-overlay">
+        <div class="loading-card">
+          <div class="loading-spinner"></div>
+          <p class="loading-title">正在載入 Blender 3D 洗禮場景…</p>
+          <p class="loading-sub" id="loading-progress">初始化 Three.js 與活水著色器</p>
+        </div>
+      </div>
+
+      <!-- Top Floating Navigation Bar -->
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 28 28" fill="none">
+              <circle cx="14" cy="14" r="12.5" stroke="currentColor" stroke-width="1.4" opacity="0.35" />
+              <path d="M5 17.5C7.5 15.8 10.2 15.8 12.7 17.5C15.2 19.2 17.9 19.2 20.4 17.5C21.5 16.8 22.3 16.5 23 16.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M7 21C9.2 19.7 11.4 19.7 13.6 21C15.8 22.3 18 22.3 20.2 21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.7" />
+              <path d="M14 5.5V14.2M10.8 9.2H17.2" stroke="#b8862d" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>真耶穌教會・洗禮方式 3D 導覽</h1>
+            <p>按聖經原則呈現・Blender 3D 建模 × 和合本經節佐證</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button id="btn-clarity" class="pill-btn" title="切換水下透視清晰度">
+            <span class="btn-dot"></span>
+            <span>水下透視</span>
+          </button>
+          <button id="btn-flow" class="pill-btn is-active" title="顯示活水流向線">
+            <span>活水流向</span>
+          </button>
+          <button id="btn-wireframe" class="pill-btn" title="檢視 Blender 3D 網格結構">
+            <span>Blender 網格</span>
+          </button>
+          <button id="btn-reset-cam" class="pill-btn" title="重設目前步驟視角">
+            <span>重設視角</span>
+          </button>
+          <button id="btn-overview" class="pill-btn pill-btn-gold" title="開啟所有要點與經節對照表">
+            <span>經節總覽</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Left Step Rail (Desktop) -->
+      <nav class="step-rail" aria-label="洗禮要點步驟">
+        <div class="rail-header">
+          <span class="rail-kicker">有功效的洗禮・五項條件（FAQ 4）</span>
+          <span class="rail-hint">點擊切換 3D 視角與經節</span>
+        </div>
+        <div id="step-list" class="step-list"></div>
+      </nav>
+
+      <!-- Right Floating Scripture & Doctrine Panel -->
+      <aside id="doctrine-panel" class="doctrine-panel" aria-live="polite">
+        <button id="btn-toggle-panel" class="panel-mobile-handle" aria-label="展開或收合經節面板">
+          <span class="handle-bar"></span>
+          <span id="mobile-panel-label">查看經節佐證</span>
+        </button>
+
+        <div class="panel-scroll" id="doctrine-content">
+          <!-- Populated dynamically by main.js -->
+        </div>
+
+        <div class="panel-footer">
+          <button id="btn-prev-step" class="nav-step-btn">← 上一要點</button>
+          <span id="step-counter" class="step-counter">1 / 6</span>
+          <button id="btn-next-step" class="nav-step-btn nav-step-primary">下一要點 →</button>
+        </div>
+      </aside>
+
+      <!-- Bottom Interactive Timeline & Playback Bar -->
+      <section class="timeline-dock" aria-label="3D 洗禮動態時間軸">
+        <button id="btn-play" class="play-btn" aria-label="播放或暫停洗禮示範動畫" title="播放 / 暫停完整洗禮流程">
+          <svg id="icon-play" viewBox="0 0 20 20" fill="currentColor">
+            <path d="M6.3 4.1A1 1 0 0 0 4.8 5v10a1 1 0 0 0 1.5.86l8.6-5a1 1 0 0 0 0-1.72l-8.6-5Z" />
+          </svg>
+          <svg id="icon-pause" viewBox="0 0 20 20" fill="currentColor" style="display: none">
+            <rect x="5" y="4" width="3.5" height="12" rx="1" />
+            <rect x="11.5" y="4" width="3.5" height="12" rx="1" />
+          </svg>
+        </button>
+
+        <div class="timeline-track-wrap">
+          <div class="timeline-labels">
+            <span id="timeline-stage-label" class="timeline-stage">步驟 1：在天然活水中</span>
+            <span class="timeline-tip">拖曳滑桿逐格觀察・滑鼠拖曳旋轉 3D 場景</span>
+          </div>
+          <div class="timeline-slider-row">
+            <input
+              id="timeline-slider"
+              type="range"
+              min="0"
+              max="10"
+              step="0.02"
+              value="0.2"
+              aria-label="洗禮動畫時間軸"
+            />
+            <div id="timeline-ticks" class="timeline-ticks"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Full Scripture & Doctrine Overview Modal -->
+      <div id="overview-modal" class="modal-backdrop" hidden>
+        <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <div class="modal-header">
+            <div>
+              <span class="modal-kicker">真耶穌教會聖經洗禮教義</span>
+              <h2 id="modal-title">洗禮要點與聖經經節總覽</h2>
+            </div>
+            <button id="btn-close-modal" class="modal-close" aria-label="關閉總覽">✕</button>
+          </div>
+          <div class="modal-body" id="modal-body">
+            <!-- Populated dynamically -->
+          </div>
+          <div class="modal-footer">
+            <p class="blender-credit">
+              3D 場景與動態骨架由 <strong>Blender 5.0 (bpy)</strong> 程序化建模匯出 <code>baptism_scene.glb</code>，並以 Three.js 即時活水著色器呈現。經文採用中文和合本。
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

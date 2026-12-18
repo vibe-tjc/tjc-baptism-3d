@@ -1,0 +1,19 @@
+{
+  "name": "tjc-baptism-3d",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "blender:build": "LD_LIBRARY_PATH=\"$PWD/.venv/syslibs/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}\" .venv/bin/python blender/build_baptism_scene.py",
+    "deploy": "npm run build && npx wrangler deploy"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}
